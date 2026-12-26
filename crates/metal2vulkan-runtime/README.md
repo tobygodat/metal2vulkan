@@ -166,6 +166,30 @@ cargo run -p metal2vulkan-runtime --example compute_dispatch
 cargo run -p metal2vulkan-runtime --example render_to_texture -- runtime_examples.metallib
 ```
 
+### Check changing frames on a CPU
+
+On Linux, install Mesa's lavapipe, the Vulkan loader, and `llvm-as` (LLVM 21 or newer).
+Use the path to your installed lavapipe ICD. No GPU, display server, or SDK is needed.
+
+```sh
+VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.json LP_NUM_THREADS=1 \
+  SURFACE_FRAMES=60 SURFACE_EVERY=10 SURFACE_OUTPUT=last.bgra \
+  cargo run --release -p metal2vulkan-runtime --example cpu_surface
+```
+
+[`cpu_surface`](examples/cpu_surface/main.rs) requires a CPU device and a real shared RAM
+import. It draws a changing sequencer on one 430×932 BGRA surface and waits for each submission.
+Every tenth frame and the final frame get a texture-to-buffer blit. For each capture it checks
+all pixels in both the blit and the padded shared mapping against a CPU reference. A failed
+import, incomplete draw, pixel mismatch, or padding change fails the run. The final file holds
+packed BGRA bytes, top row first.
+
+Omit `SURFACE_OUTPUT` to skip the file. `SURFACE_EVERY=0` (default) checks the last frame
+only. `1` checks every frame. `SURFACE_SEED` shifts the starting beat. `render_us` sums frame
+setup, drawing, optional blits, and completion waits. `verify_us` times the checks separately.
+`shadow_texels_back` counts texels the runtime copied back to shared memory, even without a
+capture. An imported buffer does not imply an in-place texture.
+
 ## Opening a device
 
 **Made by the runtime.** `Device::system_default()` is `MTLCreateSystemDefaultDevice()`: the first
