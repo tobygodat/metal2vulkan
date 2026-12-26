@@ -27,7 +27,7 @@ pub(super) fn scene(tick: usize) -> Vec<Rect> {
         rects.push(Rect(23, y, 12, 10, color));
         rects.push(Rect(44, y, 29 + row * 12, 10, paper));
         for i in 0..8 {
-            let active = (i + row * 2 + tick / 32) % (row + 2) == 0;
+            let active = (i + row * 2 + tick / 32).is_multiple_of(row + 2);
             let x = 23 + i * 49;
             rects.push(Rect(x, y + 27, 41, 60, if active { color } else { pad }));
             if i == beat {
