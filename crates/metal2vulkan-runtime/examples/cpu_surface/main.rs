@@ -78,6 +78,12 @@ fn option(name: &str, default: usize) -> common::Result<usize> {
     Ok(std::env::var(name).map_or(Ok(default), |s| s.parse())?)
 }
 
+/// The command has completed. No CPU or device writer may access the buffer until verification ends.
+unsafe fn completed_bytes(buffer: &Buffer) -> common::Result<&[u8]> {
+    let pointer = buffer.contents().ok_or("no mapped bytes")?;
+    Ok(unsafe { std::slice::from_raw_parts(pointer.as_ptr(), buffer.length() as usize) })
+}
+
 fn main() -> common::Result<()> {
     let frames = option("SURFACE_FRAMES", 60)?;
     let every = option("SURFACE_EVERY", 0)?;
@@ -161,13 +167,18 @@ fn main() -> common::Result<()> {
         durations.push(start.elapsed());
         if capture {
             let check = Instant::now();
-            let pixels = common::bytes(&readback)?;
-            verify(&rects, &pixels, &common::bytes(&buffer)?)?;
+            unsafe {
+                verify(
+                    &rects,
+                    completed_bytes(&readback)?,
+                    completed_bytes(&buffer)?,
+                )?
+            };
             checks += 1;
             verify_time += check.elapsed();
             if frame == frames {
                 if let Some(path) = std::env::var_os("SURFACE_OUTPUT") {
-                    std::fs::write(path, pixels)?;
+                    std::fs::write(path, common::bytes(&readback)?)?;
                 }
             }
         }
