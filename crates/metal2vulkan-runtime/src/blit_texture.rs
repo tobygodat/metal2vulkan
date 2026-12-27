@@ -959,12 +959,10 @@ impl BlitCommandEncoder {
         let [x, y, _] = region.origin;
         let [width, height, _] = region.size;
         let pitch = layout.bytes_per_row;
-        let offset = dst.start() + layout.offset;
         if whole.image_subresource.aspect_mask != vk::ImageAspectFlags::COLOR
             || whole.image_subresource.layer_count != 1
             || whole.image_extent.depth != 1
             || copy.rows.len() != height as usize
-            || !offset.is_multiple_of(*texel)
             || !pitch.is_multiple_of(*texel)
             || pitch > i32::MAX as u64
             || pitch < u64::from(width) * texel
@@ -974,20 +972,19 @@ impl BlitCommandEncoder {
         let Some(mut readback) = part_of(whole, [x, y, x + width, y + height], *texel) else {
             return Ok(false);
         };
+        let (from, src_base) = self.core().blit_at(src, 0)?;
+        let (to, offset) = self.core().blit_at(dst, layout.offset)?;
         let stride = u64::from(readback.buffer_row_length) * texel;
-        if readback.image_extent.width != width
+        if from == to
+            || !offset.is_multiple_of(*texel)
+            || readback.image_extent.width != width
             || readback.image_extent.height != height
             || !copy.rows.iter().enumerate().all(|(i, row)| {
                 row.size == u64::from(width) * texel
-                    && src.start() + row.src == readback.buffer_offset + i as u64 * stride
+                    && src_base + row.src == readback.buffer_offset + i as u64 * stride
                     && row.dst == layout.offset + i as u64 * pitch
             })
         {
-            return Ok(false);
-        }
-        let (from, _) = self.core().blit_at(src, 0)?;
-        let (to, base) = self.core().blit_at(dst, 0)?;
-        if from == to || base != dst.start() {
             return Ok(false);
         }
         readback.buffer_offset = offset;
