@@ -29,7 +29,9 @@
 //!   bytes at Metal's layout, whatever else holds the texels (an aliasing image, or a shadow image
 //!   the next encoder that uses it copies in from the bytes): one buffer-to-buffer copy of its
 //!   texel rows, never of the bytes between them, from or into a buffer, another texture over a
-//!   buffer, or a texture's image. Where a source row and a destination row of one buffer share
+//!   buffer, or a texture's image. On a CPU device a blit out of an image carried whole may read
+//!   the same rows from that image in one pitched transfer. It still tracks the buffer read.
+//!   Where a source row and a destination row of one buffer share
 //!   bytes, the rows go through a scratch buffer of the encoder, as Metal moves them (the whole
 //!   source read before any of it is written).
 //! - **Depth and stencil with colour**. Metal copies the bytes between a depth or stencil format,
@@ -85,10 +87,10 @@ use super::row_copies::RowCopies;
 use super::sample_copy;
 use super::sample_interleave;
 use super::sample_planes;
-use super::shadow::Covered;
+use super::shadow::{part_of, Covered, ShadowTarget};
 use super::sparse::emulated::{Scrub, Written};
 use super::texture::{buffer_image_copy, texture_aspects, texture_region, Texture};
-use super::tracker::Access;
+use super::tracker::{Access, Use};
 use super::two_planes;
 use super::values::{Origin, Region, ResourceOptions, Size, StorageMode};
 use super::view_plan::ViewRecord;
@@ -880,6 +882,19 @@ impl BlitCommandEncoder {
                     )
                     .map_err(|problem| invalid(CALL, Problem::Copy(problem)))?;
                     let copy = RowsCopy::new(&from, &to);
+                    if copy.rows.len() > 1
+                        && this.core().device().properties().kind == crate::DeviceKind::Cpu
+                        && this.copy_carried_rows(
+                            source_texture,
+                            &texels.buffer,
+                            destination_buffer,
+                            region,
+                            layout,
+                            &copy,
+                        )?
+                    {
+                        return Ok(());
+                    }
                     return this.texels_rows_copy(
                         (&texels.buffer, texels.past()),
                         (destination_buffer, None),
@@ -907,6 +922,85 @@ impl BlitCommandEncoder {
                 degrade_compressed_blit(CALL, source_texture)
             },
         )
+    }
+
+    fn copy_carried_rows(
+        &mut self,
+        texture: &Texture,
+        src: &Buffer,
+        dst: &Buffer,
+        region: TextureRegion,
+        layout: BufferLayout,
+        copy: &RowsCopy,
+    ) -> Result<bool, Error> {
+        let Some(shadow) = texture.shadow() else {
+            return Ok(false);
+        };
+        if !shadow.tracked || !self.core().carries_whole(shadow) || shadow.logged() {
+            return Ok(false);
+        }
+        let Some(ShadowTarget::Image {
+            image,
+            back,
+            staging: None,
+            texel: Some(texel),
+            ..
+        }) = shadow.target()
+        else {
+            return Ok(false);
+        };
+        let [whole] = back.as_slice() else {
+            return Ok(false);
+        };
+        let [x, y, _] = region.origin;
+        let [width, height, _] = region.size;
+        let pitch = layout.bytes_per_row;
+        let offset = dst.start() + layout.offset;
+        if whole.image_subresource.aspect_mask != vk::ImageAspectFlags::COLOR
+            || whole.image_subresource.layer_count != 1
+            || copy.rows.len() != height as usize
+            || !offset.is_multiple_of(*texel)
+            || !pitch.is_multiple_of(*texel)
+            || pitch > i32::MAX as u64
+            || pitch < u64::from(width) * texel
+        {
+            return Ok(false);
+        }
+        let Some(mut readback) = part_of(whole, [x, y, x + width, y + height], *texel) else {
+            return Ok(false);
+        };
+        let stride = u64::from(readback.buffer_row_length) * texel;
+        if readback.image_extent.height != height
+            || !copy.rows.iter().enumerate().all(|(i, row)| {
+                row.size == u64::from(readback.image_extent.width) * texel
+                    && src.start() + row.src == readback.buffer_offset + i as u64 * stride
+                    && row.dst == layout.offset + i as u64 * pitch
+            })
+        {
+            return Ok(false);
+        }
+        let (from, _) = self.core().blit_at(src, 0)?;
+        let (to, base) = self.core().blit_at(dst, 0)?;
+        if from == to || base != dst.start() {
+            return Ok(false);
+        }
+        readback.buffer_offset = offset;
+        readback.buffer_row_length = (pitch / texel) as u32;
+        let uses = [
+            reads(src, copy.src_span.clone()),
+            writes(dst, copy.dst_span.clone()),
+            Use::reads(
+                shadow.shadow_key,
+                shadow.tracked,
+                shadow.shadow_range.clone(),
+                read(),
+            ),
+        ];
+        self.core().retain_shared(texture.held());
+        self.command(&uses, |device, raw| unsafe {
+            device.cmd_copy_image_to_buffer(raw, *image, vk::ImageLayout::GENERAL, to, &[readback]);
+        })?;
+        Ok(true)
     }
 
     /// A blit between `buffer`, laid out as `layout`, and `region` of a two-plane

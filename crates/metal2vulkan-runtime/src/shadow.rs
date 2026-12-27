@@ -3406,6 +3406,15 @@ impl<M> ShadowSync<M> {
         self.entries.is_empty()
     }
 
+    pub(super) fn carries_whole(&self, copies: &Arc<ShadowCopies>) -> bool {
+        self.entries.is_empty()
+            && self.carry.entries.iter().any(|carried| {
+                Arc::ptr_eq(&carried.copies, copies)
+                    && carried.stale.is_none()
+                    && copies.covers(carried.held)
+            })
+    }
+
     /// Carry no texture's image on, and let every texture the encoder met go: the encoder's
     /// commands from here on read another writer's bytes, which each texture copies in again to
     /// hold, and its later encoders take none of the images this one leaves (`ShadowCarry`).
