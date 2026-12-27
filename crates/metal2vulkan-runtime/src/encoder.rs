@@ -2357,6 +2357,10 @@ impl EncoderCore {
         !self.shadows.is_empty()
     }
 
+    pub(super) fn carries_whole(&self, copies: &Arc<ShadowCopies>) -> bool {
+        self.shadows.carries_whole(copies)
+    }
+
     /// Note a recorded command that used the shadowed textures `shadows` and had `uses`, and
     /// whose writes `within` change the bytes of a texture inside a rectangle of its texels alone
     /// (`shadow::Within`).
