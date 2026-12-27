@@ -656,6 +656,8 @@ mod shader_cache_off_thread;
 mod shader_cache_queue;
 mod shader_cache_time;
 mod shadow;
+#[cfg(m2v_cpu_icd)]
+mod shadow_blit;
 #[cfg(any(m2v_gpu, m2v_cpu_icd))]
 mod shadow_carried_read;
 #[cfg(all(any(m2v_gpu, m2v_cpu_icd), target_os = "linux"))]

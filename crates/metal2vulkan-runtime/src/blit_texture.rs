@@ -936,7 +936,11 @@ impl BlitCommandEncoder {
         let Some(shadow) = texture.shadow() else {
             return Ok(false);
         };
-        if !shadow.tracked || !self.core().carries_whole(shadow) || shadow.logged() {
+        if !shadow.tracked
+            || !shadow.writes_reach_truth()
+            || !self.core().carries_whole(shadow)
+            || shadow.logged()
+        {
             return Ok(false);
         }
         let Some(ShadowTarget::Image {
@@ -958,6 +962,7 @@ impl BlitCommandEncoder {
         let offset = dst.start() + layout.offset;
         if whole.image_subresource.aspect_mask != vk::ImageAspectFlags::COLOR
             || whole.image_subresource.layer_count != 1
+            || whole.image_extent.depth != 1
             || copy.rows.len() != height as usize
             || !offset.is_multiple_of(*texel)
             || !pitch.is_multiple_of(*texel)
@@ -970,9 +975,10 @@ impl BlitCommandEncoder {
             return Ok(false);
         };
         let stride = u64::from(readback.buffer_row_length) * texel;
-        if readback.image_extent.height != height
+        if readback.image_extent.width != width
+            || readback.image_extent.height != height
             || !copy.rows.iter().enumerate().all(|(i, row)| {
-                row.size == u64::from(readback.image_extent.width) * texel
+                row.size == u64::from(width) * texel
                     && src.start() + row.src == readback.buffer_offset + i as u64 * stride
                     && row.dst == layout.offset + i as u64 * pitch
             })

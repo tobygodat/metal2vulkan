@@ -3408,11 +3408,10 @@ impl<M> ShadowSync<M> {
 
     pub(super) fn carries_whole(&self, copies: &Arc<ShadowCopies>) -> bool {
         self.entries.is_empty()
-            && self.carry.entries.iter().any(|carried| {
-                Arc::ptr_eq(&carried.copies, copies)
-                    && carried.stale.is_none()
-                    && copies.covers(carried.held)
-            })
+            && self
+                .carry
+                .whole()
+                .any(|carried| Arc::ptr_eq(carried, copies))
     }
 
     /// Carry no texture's image on, and let every texture the encoder met go: the encoder's
@@ -3611,13 +3610,17 @@ impl ShadowCarry {
         held
     }
 
+    fn whole(&self) -> impl Iterator<Item = &Arc<ShadowCopies>> {
+        self.entries
+            .iter()
+            .filter(|carried| carried.stale.is_none() && carried.copies.covers(carried.held))
+            .map(|carried| &carried.copies)
+    }
+
     /// The shadowed textures whose images it carries holding every texel of the truth, none
     /// stale (`dirty_pages.rs`: what a command buffer's end leaves a later one's copy in).
     pub(super) fn held_whole(&self) -> Vec<Arc<ShadowCopies>> {
-        (self.entries.iter())
-            .filter(|carried| carried.stale.is_none() && carried.copies.covers(carried.held))
-            .map(|carried| Arc::clone(&carried.copies))
-            .collect()
+        self.whole().cloned().collect()
     }
 }
 
